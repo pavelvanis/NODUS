@@ -1,7 +1,7 @@
 # NODUS System Architecture Proposal
 
-**Status:** Proposed — review and explicit owner approval required before implementation  
-**Scope:** Initial product architecture and development foundation  
+**Status:** Proposed — review and explicit owner approval required before implementation
+**Scope:** Initial product architecture and development foundation
 **Date:** 2026-12-15
 
 This document is a design proposal, not an implementation specification. It distinguishes information supplied by the product owner from provisional assumptions and recommendations. Hardware selection, electrical installation, radio performance, and metering accuracy must be validated against the actual site and applicable local regulations before deployment.
