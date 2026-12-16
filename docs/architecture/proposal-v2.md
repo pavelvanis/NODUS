@@ -362,85 +362,58 @@ Command delivery is not equivalent to physical execution. Commands need scoped a
 
 ## 9. Revised repository proposal
 
-One monorepo remains a reasonable starting point, but separate **domain ownership** from **hardware product/platform organization**. For a small team, avoid creating a package for every conceptual box. Split repository or deployment boundaries only when independent release cadence, access control, compliance, or team ownership actually requires it.
+Keep the repository simple and aligned with the current need: one React frontend, one backend application, one shared library, and firmware organized by functional module. Domain boundaries belong inside those applications; Energy, Water, Climate, and Automation do not need separate apps, services, packages, or repositories.
 
 ```text
 .
 ├── docs/
-│   ├── architecture/
-│   │   ├── proposal.md
-│   │   ├── proposal-v2.md
-│   │   └── adr/
-│   ├── contract-guides/
-│   ├── hardware/
-│   ├── safety/
-│   └── operations/
-├── contracts/
-│   ├── platform/
-│   │   ├── device-lifecycle/
-│   │   ├── capabilities/
-│   │   └── commands/
-│   ├── measurements/
-│   ├── domains/
+├── frontend/                 # One React system dashboard
+│   ├── src/
+│   │   ├── app/              # Application shell and routing
+│   │   ├── features/          # Energy, Water, Climate, Automation, Devices
+│   │   └── shared/            # Reusable UI components and frontend utilities
+│   └── tests/
+├── backend/                  # One backend application / deployable
+│   ├── src/
+│   │   ├── api/              # HTTP/API and realtime entry points
+│   │   ├── modules/          # Domain logic, organized by functional area
+│   │   ├── devices/          # Registry, lifecycle, capabilities, commands
+│   │   ├── measurements/     # Ingestion, persistence, common query services
+│   │   └── infrastructure/   # Database, transport, auth, logging adapters
+│   └── tests/
+├── shared/                   # Shared library and canonical definitions
+│   ├── contracts/            # Message/API schemas and versioned structures
+│   ├── types/                # Shared types, units, identifiers, enums
+│   └── utilities/            # Only genuinely cross-cutting reusable code
+├── firmware/
+│   ├── common/               # Small portable helpers and protocol support
+│   ├── modules/
 │   │   ├── energy/
 │   │   ├── water/
 │   │   ├── climate/
 │   │   └── automation/
-│   └── api/
-├── firmware/
-│   ├── mcu/
-│   │   ├── boards/
-│   │   ├── products/
-│   │   └── components/
-│   ├── linux/
-│   │   ├── gateways/
-│   │   └── adapters/
-│   └── test-fixtures/
-├── platform/
-│   ├── server/
-│   │   ├── application/
-│   │   ├── device_lifecycle/
-│   │   ├── measurements/
-│   │   ├── identity_access/
-│   │   ├── transport_adapters/
-│   │   └── operations/
-│   └── web/
-│       ├── shell/
-│       ├── shared/
-│       └── features/
-├── domains/
-│   ├── energy/
-│   │   ├── server/
-│   │   ├── web/
-│   ├── water/
-│   ├── climate/
-│   └── automation/
-├── deployment/
-│   ├── local/
-│   └── examples/
-└── validation/
-    ├── hardware/
-    ├── contract/
-    └── integration/
+│   └── targets/              # Buildable hardware/device combinations
+│       ├── esp32-c3/
+│       ├── esp8266/
+│       └── linux-gateway/
+├── scripts/                  # Repository build, validation, setup, release tasks
+└── README.md
 ```
 
-Directory intent:
+Directory responsibilities:
 
-- `docs/`: decisions, diagrams, installation constraints, safety analyses, hardware evidence, and operational procedures.
-- `docs/contract-guides/`: human-readable explanations, examples, and compatibility/migration guidance; these are not a second schema source.
-- Root `contracts/`: the single canonical location for normative, versioned machine-readable contracts. `platform/` contracts are platform-owned; `domains/<domain>/` contracts are domain-owned. Firmware, server, and UI implementations consume these definitions rather than maintaining copies.
-- `firmware/mcu/boards/`: board support and pin/resource definitions; `products/` composes board support, sensors, and device behavior into independently buildable device targets; `components/` is for proven reusable MCU components.
-- `firmware/linux/`: Linux-native gateways and vendor/field-protocol adapters; separate from constrained MCU build assumptions.
-- `firmware/test-fixtures/`: simulated or recorded inputs for contract/firmware validation, not production credentials or source of truth.
-- `platform/server/`: shared lifecycle, identity, transport adapters, storage/query primitives, APIs, and operational mechanisms. Domain semantics do not belong here merely because code is shared.
-- `platform/web/`: shared application shell, authentication/navigation, accessible UI primitives, and common API client.
-- `domains/<domain>/`: domain-owned server rules and user experience. The domain owns the meaning and evolution policy for its contract, while its normative schema lives under root `contracts/domains/<domain>/`; it does not own device credentials or shared transport.
-- `deployment/`: local deployment descriptions and safe examples. Site secrets and machine-specific state are not checked in.
-- `validation/`: hardware evidence, contract compatibility, and integration checks. A repository-level folder should only be retained if useful; do not create empty scaffolding.
+- `frontend/`: one React dashboard and application. Domain screens are features under `features/`, sharing the same shell, navigation, and UI components.
+- `backend/`: one application and deployment boundary. Domain rules stay separated under `modules/`; device management, measurement handling, and infrastructure adapters are shared capabilities, not cloned per domain.
+- `shared/`: the canonical home for definitions and structures used across boundaries, such as message envelopes, command/configuration shapes, identifiers, measurement units, and shared enums. Keep it small and dependency-light; domain-specific calculations and behavior stay in the owning backend module.
+- `firmware/modules/`: reusable functional behavior by domain, such as energy acquisition or water pulse counting. Include a module only on devices that have its required hardware/capabilities.
+- `firmware/targets/`: concrete buildable device/board combinations. Each target selects the modules, board support, and drivers it needs. One target may include several functional modules, and one module may build for several targets. Do not force MCU firmware and Linux gateways to share one runtime.
+- `firmware/common/`: only portable firmware utilities that prove useful across targets; hardware-specific drivers remain with their board/target or module as appropriate.
+- `scripts/`: maintained repository tasks for concrete build, validation, setup, or release workflows.
+- `docs/`: architecture decisions, hardware validation, installation/safety guidance, and operations instructions. Documentation explains shared definitions but does not duplicate their normative machine-readable source.
 
-This tree intentionally co-locates each domain's server/UI/contracts to make ownership visible while keeping shared platform and device firmware distinct. An alternative is conventional `backend/` and `frontend/` top-level trees with feature modules inside; that can suit a technology-led team but weakens domain traceability. Select one layout based on contributor workflow, not as an architecture requirement.
+Define shared contracts once in `shared/` and consume them from the backend, frontend, and firmware where their languages/toolchains permit. If a target cannot directly consume a definition, validate its serialization against the canonical contract rather than independently evolving a copy. Dependencies point inward: applications and firmware consume shared definitions; `shared/` must not import frontend, backend, or board-specific implementation details.
 
-Add a functional module by defining its owned concepts and contracts, implementing its domain adapter/rules, adding its UI feature, and validating integration. Add a new hardware family by implementing its hardware/runtime boundary and required contract, not by copying a domain backend or forcing it into the MCU component set.
+Add a functional module by adding its feature to the existing frontend and its domain logic to the existing backend, then add firmware behavior only for devices that need it. Add a hardware family by creating a target with its own board support/drivers and selecting compatible firmware modules. Keep one frontend and one backend unless measured product or team needs later justify splitting them.
 
 ## 10. Critical self-review of iteration 1
 
@@ -481,7 +454,7 @@ Add a functional module by defining its owned concepts and contracts, implementi
 
 Do not begin with microservices, Kubernetes, a separate time-series database, a general-purpose plugin framework, schema-generated code across all platforms, a fleet-wide certificate authority product, or an internal distributed event bus absent a demonstrated requirement. Likewise, do not build a generic rule language or AI pipeline before a single safe, understandable automation is validated.
 
-The proposal's folder tree may itself be over-prescriptive for the current one-file repository. Treat it as a map of ownership concepts. Create directories only when the first owned component is approved and ready; do not create empty layers to satisfy the diagram.
+The earlier repository tree was over-prescriptive for this project: it split platform, domains, contracts, deployment, and validation into many top-level areas before there is a team or codebase to justify them. The simpler `frontend/`, `backend/`, `shared/`, `firmware/`, and `scripts/` organization above is the recommended starting point. Treat internal folders as illustrative and create them only when needed.
 
 ### Alternatives deserving further consideration
 
