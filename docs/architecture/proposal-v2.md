@@ -1,6 +1,6 @@
 # NODUS Architecture Proposal — Simple Deployment Model
 
-**Status:** Proposed; awaiting explicit owner approval  
+**Status:** Proposed; awaiting explicit owner approval
 **Scope:** Architecture and deployment design only. Do not treat this as approval to implement.
 
 ## 1. Recommendation
