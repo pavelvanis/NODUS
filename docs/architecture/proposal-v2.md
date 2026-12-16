@@ -181,7 +181,7 @@ stateDiagram-v2
   UpdatePending --> Degraded: failed update / recovery required
   Operational --> Quarantined: suspected compromise or unsafe state
   Degraded --> Quarantined: suspected compromise or unsafe state
-  Quarantined --> Provisioned: reviewed recovery and re-provision
+  Quarantined --> ClaimPending: reviewed recovery; revoke old credential
   Operational --> Decommissioning: owner removes device
   Degraded --> Decommissioning: owner removes device
   Quarantined --> Decommissioning: owner removes device
@@ -205,6 +205,8 @@ stateDiagram-v2
 | Decommission/revocation | Enter documented safe state, erase site credentials where feasible, and indicate reset/decommission completion without exposing old secrets. | Owner confirms removal; revoke credentials and broker ACLs promptly; remove/deactivate assignments, archive required history, transfer/reassign assets deliberately, and audit. |
 
 These responsibilities assume devices have sufficient secure storage and update capability. If a hardware family cannot store keys securely or verify signed updates, classify its residual risk and limit its role; do not silently grant the same trust as a more capable device.
+
+Quarantine blocks normal telemetry/configuration/command permissions according to policy. Recovery is not an implicit trust reset: investigate the cause, revoke or rotate the suspect credential, verify firmware/hardware integrity, then explicitly re-claim or re-provision and pass through registration and configuration again. Preserve the asset's history while recording credential and recovery events. If the device cannot be trusted or securely reset, decommission it instead.
 
 ### 5.3 Provisioning alternatives
 
@@ -324,7 +326,9 @@ Automation does not query Energy's tables or call a private calculation function
 - A durable event log/outbox supports replay and reliable delivery but adds schema evolution, retention, operations, and idempotency complexity.
 - A message broker between internal services supports independent processes but adds operational failure modes and is not justified solely because MQTT is used at the edge.
 
-**Recommendation:** Start with typed in-process events and explicit query/application ports in the modular monolith. Persist domain state and its event/outbox entry atomically only if the product requires guaranteed event delivery/replay across crashes; otherwise use idempotent handlers plus reconciliation and make loss semantics explicit. Do not make an internal event bus another public API. The edge MQTT broker remains a device integration boundary, not the default internal module bus.
+**Recommendation:** Start with typed in-process events and explicit query/application ports in the modular monolith. For the initial monitoring path, persist measurements first and treat internal notifications as best-effort: after a crash, reconcile consumers from the durable latest measurement/state rather than promising every transient event will replay. This is acceptable only for level-triggered, non-safety behavior where missing a short-lived edge is an accepted limitation. Automation must record its rule evaluation and command request/result; do not claim reliable execution merely because an event was published.
+
+If requirements later demand every threshold crossing or command trigger survive a crash, write a durable outbox entry atomically with the source transaction, dispatch it at least once, make consumers idempotent, and define retention/replay/poison-event handling. If even the first automation use case requires this guarantee, adopt the outbox before enabling that use case. Do not make an internal event bus another public API. The edge MQTT broker remains a device integration boundary, not the default internal module bus.
 
 ## 8. Communication and topology
 
@@ -333,13 +337,16 @@ flowchart LR
   subgraph Site["Local NODUS site"]
     Device["MCU device"]
     Linux["Linux gateway / adapter<br/>optional"]
-    Broker["Optional MQTT broker<br/>device ingress"]
+    MQTT["Optional MQTT broker"]
+    Ingress["Transport adapters<br/>MQTT / HTTP / vendor"]
     App["Modular server application"]
     Store[("Data store")]
     UI["Browser dashboard"]
-    Device -->|"Wi-Fi / Ethernet; selected telemetry protocol"| Broker
-    Linux -->|"normalized device contract"| Broker
-    Broker -->|"validated ingress"| App
+    Device -->|"MQTT, if selected"| MQTT
+    Device -->|"HTTP or supported adapter, if selected"| Ingress
+    Linux -->|"normalized device contract"| Ingress
+    MQTT --> Ingress
+    Ingress -->|"validated ingress"| App
     App --> Store
     App -->|"authorized REST + SSE"| UI
   end
@@ -364,15 +371,21 @@ One monorepo remains a reasonable starting point, but separate **domain ownershi
 │   │   ├── proposal.md
 │   │   ├── proposal-v2.md
 │   │   └── adr/
-│   ├── contracts/
+│   ├── contract-guides/
 │   ├── hardware/
 │   ├── safety/
 │   └── operations/
 ├── contracts/
-│   ├── device-lifecycle/
-│   ├── capabilities/
+│   ├── platform/
+│   │   ├── device-lifecycle/
+│   │   ├── capabilities/
+│   │   └── commands/
 │   ├── measurements/
-│   ├── commands/
+│   ├── domains/
+│   │   ├── energy/
+│   │   ├── water/
+│   │   ├── climate/
+│   │   └── automation/
 │   └── api/
 ├── firmware/
 │   ├── mcu/
@@ -399,7 +412,6 @@ One monorepo remains a reasonable starting point, but separate **domain ownershi
 │   ├── energy/
 │   │   ├── server/
 │   │   ├── web/
-│   │   └── contracts/
 │   ├── water/
 │   ├── climate/
 │   └── automation/
@@ -415,13 +427,14 @@ One monorepo remains a reasonable starting point, but separate **domain ownershi
 Directory intent:
 
 - `docs/`: decisions, diagrams, installation constraints, safety analyses, hardware evidence, and operational procedures.
-- `contracts/`: canonical, versioned external contracts shared by firmware, platform, domains, and tests; definitions have owners and compatibility rules.
+- `docs/contract-guides/`: human-readable explanations, examples, and compatibility/migration guidance; these are not a second schema source.
+- Root `contracts/`: the single canonical location for normative, versioned machine-readable contracts. `platform/` contracts are platform-owned; `domains/<domain>/` contracts are domain-owned. Firmware, server, and UI implementations consume these definitions rather than maintaining copies.
 - `firmware/mcu/boards/`: board support and pin/resource definitions; `products/` composes board support, sensors, and device behavior into independently buildable device targets; `components/` is for proven reusable MCU components.
 - `firmware/linux/`: Linux-native gateways and vendor/field-protocol adapters; separate from constrained MCU build assumptions.
 - `firmware/test-fixtures/`: simulated or recorded inputs for contract/firmware validation, not production credentials or source of truth.
 - `platform/server/`: shared lifecycle, identity, transport adapters, storage/query primitives, APIs, and operational mechanisms. Domain semantics do not belong here merely because code is shared.
 - `platform/web/`: shared application shell, authentication/navigation, accessible UI primitives, and common API client.
-- `domains/<domain>/`: domain-owned server rules, published interfaces, and user experience. It does not own device credentials or shared transport.
+- `domains/<domain>/`: domain-owned server rules and user experience. The domain owns the meaning and evolution policy for its contract, while its normative schema lives under root `contracts/domains/<domain>/`; it does not own device credentials or shared transport.
 - `deployment/`: local deployment descriptions and safe examples. Site secrets and machine-specific state are not checked in.
 - `validation/`: hardware evidence, contract compatibility, and integration checks. A repository-level folder should only be retained if useful; do not create empty scaffolding.
 
